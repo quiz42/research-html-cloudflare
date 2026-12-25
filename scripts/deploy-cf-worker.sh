@@ -30,7 +30,7 @@ echo "提示：凭据输入时不回显、不落盘、不会出现在进程参�
 echo
 echo "支持两种方式："
 echo "  - API Token（推荐）：邮箱直接回车留空"
-echo "  - Global API Key：输入登录邮箱 + 37 位十六进制 Global API Key"
+echo "  - Global API Key：输入登录邮箱 + Global API Key（支持 37 位十六进制及新版格式）"
 echo
 
 read -r -p "请输入 Cloudflare 登录邮箱 (使用 API Token 请直接回车): " CF_EMAIL
@@ -103,17 +103,23 @@ if bad_chars:
     sys.exit(1)
 
 IS_GLOBAL_HEX = bool(re.fullmatch(r"[0-9a-fA-F]{37}", SECRET))
-if EMAIL and IS_GLOBAL_HEX:
-    AUTH_MODE = "global"
-    print(f"已读取凭据：长度 {len(SECRET)} 字符，识别为 Global API Key（使用 X-Auth-Email + X-Auth-Key）。")
-elif not EMAIL:
+IS_PREFIXED_TOKEN = SECRET.startswith(("cfut_", "cfat_"))
+FALLBACK_AUTH_MODE: str | None = None
+if not EMAIL:
     AUTH_MODE = "token"
     print(f"已读取凭据：长度 {len(SECRET)} 字符，未填邮箱，使用 API Token（Authorization: Bearer）。")
-else:
+elif IS_GLOBAL_HEX:
+    AUTH_MODE = "global"
+    print(f"已读取凭据：长度 {len(SECRET)} 字符，识别为 Global API Key（使用 X-Auth-Email + X-Auth-Key）。")
+elif IS_PREFIXED_TOKEN:
     AUTH_MODE = "token"
+    print(f"已读取凭据：长度 {len(SECRET)} 字符，检测到 API Token 前缀，使用 API Token（Authorization: Bearer）。")
+else:
+    AUTH_MODE = "global"
+    FALLBACK_AUTH_MODE = "token"
     print(
-        f"已读取凭据：长度 {len(SECRET)} 字符，格式不是 37 位十六进制 Global API Key，"
-        "将自动改按 API Token（Authorization: Bearer）尝试验证。"
+        f"已读取凭据：长度 {len(SECRET)} 字符，已填邮箱，先按 Global API Key（X-Auth-Email + X-Auth-Key）验证，"
+        "若失败将自动回退尝试 API Token（Authorization: Bearer）。"
     )
 
 
@@ -167,16 +173,26 @@ def cf_request(
 
 
 def main() -> int:
+    global AUTH_MODE
     print("\n[1/4] 正在验证凭据并获取 Cloudflare 账号列表...")
     try:
         acc_resp = cf_request("GET", "/accounts?per_page=50")
     except RuntimeError as first_err:
-        if AUTH_MODE == "token" and EMAIL and "Invalid" in str(first_err):
-            raise RuntimeError(
-                f"{first_err}\n提示：你输入了邮箱，但凭据长度 {len(SECRET)} 字符（不是 37 位十六进制 Global API Key）。"
-                "请确认你复制的是 API keys 里的 Global API Key 还是 API tokens 里的自定义 Token。"
-            ) from None
-        raise
+        if FALLBACK_AUTH_MODE and any(code in str(first_err) for code in ("HTTP 400", "HTTP 401", "HTTP 403")):
+            print(f"  -> {AUTH_MODE} 模式验证失败，正在自动回退尝试 {FALLBACK_AUTH_MODE} 模式...")
+            try:
+                acc_resp = cf_request("GET", "/accounts?per_page=50", auth_mode=FALLBACK_AUTH_MODE)
+                AUTH_MODE = FALLBACK_AUTH_MODE
+                print(f"  -> 已切换为 {AUTH_MODE} 模式并验证通过。")
+            except RuntimeError as second_err:
+                raise RuntimeError(
+                    f"两种认证模式均验证失败：\n"
+                    f"  - X-Auth-Email/X-Auth-Key：{first_err}\n"
+                    f"  - Authorization: Bearer：{second_err}\n"
+                    "提示：请确认凭据是未吊销的 Global API Key 或 API Token。"
+                ) from None
+        else:
+            raise
 
     if not acc_resp.get("success"):
         raise RuntimeError(f"获取账号失败：{acc_resp.get('errors')}")

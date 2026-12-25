@@ -86,7 +86,7 @@ Run the bundled script (or copy it into the working directory if convenient):
 ```
 
 Prompts:
-1. **Cloudflare Email**: press **Enter** to leave blank when using an **API Token**; enter login email when using a 37-character hex **Global API Key**.
+1. **Cloudflare Email**: press **Enter** to leave blank when using an **API Token**; enter login email when using a **Global API Key** (supports legacy 37-char hex and newer formats; non-prefixed keys fall back to Bearer if needed).
 2. **Global API Key or API Token**: paste silently (no echo). The script automatically detects `Authorization: Bearer` vs `X-Auth-Email`/`X-Auth-Key`.
 3. **Worker name**: lowercase alphanumeric and hyphens only.
 
